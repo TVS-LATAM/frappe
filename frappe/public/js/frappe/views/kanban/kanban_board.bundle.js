@@ -2357,10 +2357,10 @@ const columnsByMechanic = {
 			],
 			primary_action_label: 'Yes',
 			primary_action: async function () {
-				const { aws_url } = await frappe.db.get_doc("Whatsapp Config")
+				// The server reads the WhatsApp service URL itself (CHATBOT-1471).
 				await frappe.call({
 					method: 'frappe.desk.doctype.kanban_board.kanban_board.call_send_whatsapp_message',
-					args: { aws_url: aws_url, project_name: project_name }
+					args: { project_name: project_name }
 				})
 				dialog.hide();
 			},

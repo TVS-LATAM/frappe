@@ -458,13 +458,23 @@ def save_card_preview_settings(board_name: str, settings: str) -> Document:
 
     return resp
 
-@frappe.whitelist()
-def call_freeze_queue_position_message(aws_url):
-     return make_post_request(
-                f"{aws_url}queue/send-freeze-queue-position-message",
-                headers={"Content-Type": "application/json"},
-                data=json.dumps({}),
-            )
+@frappe.whitelist(methods=["POST"])
+def call_freeze_queue_position_message(aws_url=None):
+    """Notifies the customers in the queue that it is frozen.
+
+    The URL is read here from Queue Settings; an aws_url sent by the browser is ignored, so a user
+    cannot make the server post to another address (CHATBOT-1471).
+    """
+    from frappe.integrations.tvs_aws import post_signed
+
+    frappe.has_permission("Queue Settings", "write", throw=True)
+    response = post_signed("/queue/send-freeze-queue-position-message", {})
+    if not response.ok:
+        frappe.log_error(
+            title="Queue freeze message failed", message=f"HTTP {response.status_code} {response.text[:500]}"
+        )
+        frappe.throw(_("The customers could not be notified (HTTP {0}).").format(response.status_code))
+    return response.json() if response.content else None
 
 @frappe.whitelist()
 def refresh_kanban_project_order(board_name):
@@ -580,12 +590,21 @@ def get_projects_ordered_by_queue_position_and_appointment_date():
         return []
 
 
-@frappe.whitelist()
-def call_send_whatsapp_message(aws_url: str, project_name: str):
+@frappe.whitelist(methods=["POST"])
+def call_send_whatsapp_message(project_name: str, aws_url=None):
+    """Sends the after-remote-diagnose WhatsApp message of a Project.
+
+    The URL is read here from Whatsapp Config; an aws_url sent by the browser is ignored, so a
+    user cannot make the server post to another address (CHATBOT-1471).
+    """
+    frappe.has_permission("Project", "write", project_name, throw=True)
     project = frappe.get_doc('Project', project_name)
+    chatbot_url = (frappe.db.get_single_value("Whatsapp Config", "aws_url") or "").rstrip("/")
+    if not chatbot_url:
+        frappe.throw(_("Whatsapp Config has no AWS URL."))
 
     return make_post_request(
-        f"{aws_url}/send-after-remote-diagnose-message",
+        f"{chatbot_url}/send-after-remote-diagnose-message",
         headers={"Content-Type":"application/json"},
         data=json.dumps({
             "phone_number": project.custom_customers_phone_number,

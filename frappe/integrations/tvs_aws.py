@@ -85,3 +85,13 @@ def translate_field(project_name: str, language: str, content: str, field_name: 
 		)
 		return {"message": data.get("message") or _("Translation failed (HTTP {0}).").format(response.status_code)}
 	return data
+
+
+@frappe.whitelist(methods=["POST"])
+def reorder_queue():
+	"""Re-packs the workshop queue now. Called by the Kanban when the queue freeze is lifted (CHATBOT-1471)."""
+	frappe.has_permission("Queue Settings", "write", throw=True)
+	response = post_signed("/queue/reorder", {})
+	if not response.ok:
+		frappe.log_error(title="Queue reorder failed", message=f"HTTP {response.status_code} {response.text[:500]}")
+		frappe.throw(_("The queue could not be reordered (HTTP {0}).").format(response.status_code))
