@@ -104,11 +104,16 @@ class Api {
       }),
     })
   }
+  // Goes through the ERP server, which checks the user's permission on the Project and signs the
+  // call to AWS; the AWS route refuses unsigned requests (CHATBOT-1450).
   async translate(payload) {
-    return fetch(`${this.aws_url}/project/translate-field`, {
-      method: "POST",
-		  body: JSON.stringify(payload)
-    }).then(res => res.json())
+    try {
+      const r = await frappe.call({ method: 'frappe.integrations.tvs_aws.translate_field', args: payload })
+      return (r && r.message) || {}
+    } catch (error) {
+      console.error('Translation failed:', error)
+      return {}
+    }
   }
 }
 
