@@ -474,7 +474,11 @@ def call_freeze_queue_position_message(aws_url=None):
             title="Queue freeze message failed", message=f"HTTP {response.status_code} {response.text[:500]}"
         )
         frappe.throw(_("The customers could not be notified (HTTP {0}).").format(response.status_code))
-    return response.json() if response.content else None
+    # The customers were already notified: a non-JSON answer must not turn that into an error.
+    try:
+        return response.json() if response.content else None
+    except ValueError:
+        return response.text
 
 @frappe.whitelist()
 def refresh_kanban_project_order(board_name):
