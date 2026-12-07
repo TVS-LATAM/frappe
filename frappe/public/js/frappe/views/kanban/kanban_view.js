@@ -908,10 +908,9 @@ function showConfirmationDialog(input) {
 			frappe.db.set_value('Queue Settings', 'Queue Settings', 'auto_move_paused', 1).then(res => {
 				const warn_dialog = frappe.warn('Status updated successfully', 'Would you like to send a WhatsApp message to notify the clients in the queue?',
 					async () => {
-						const { aws_url } = await frappe.db.get_doc('Queue Settings')
+						// The server reads the queue service URL itself and signs the call (CHATBOT-1471).
 						return frappe.call({
 							method: "frappe.desk.doctype.kanban_board.kanban_board.call_freeze_queue_position_message",
-							args: { aws_url: aws_url },
 							callback: (result) => {
 								console.log("message queue position freeze sent: ", result);
 							},
@@ -961,27 +960,14 @@ function showDeactivateFreezeDialog(input) {
 					message: __('Deactivating freeze and reordering queue...'),
 					indicator: 'blue'
 				});
-				const { aws_url } = await frappe.db.get_doc('Queue Settings');
-				const endpoint = aws_url ? (aws_url.endsWith('/') ? aws_url + 'queue/reorder' : aws_url + '/queue/reorder') : '/queue/reorder';
-				fetch(endpoint, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-						'X-Frappe-CSRF-Token': frappe.csrf_token || ''
-					}
-				})
-					.then(response => {
-						if (response.ok) {
-							frappe.show_alert({
-								message: __('Queue reordered successfully.'),
-								indicator: 'green'
-							});
-						} else {
-							frappe.show_alert({
-								message: __('Failed to reorder queue.'),
-								indicator: 'red'
-							});
-						}
+				// The ERP server checks the user may change Queue Settings and signs the call to the AWS
+				// queue route, which refuses unsigned requests (CHATBOT-1471).
+				frappe.call({ method: 'frappe.integrations.tvs_aws.reorder_queue' })
+					.then(() => {
+						frappe.show_alert({
+							message: __('Queue reordered successfully.'),
+							indicator: 'green'
+						});
 					})
 					.catch(err => {
 						console.error(err);
