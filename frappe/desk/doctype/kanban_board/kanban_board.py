@@ -4,7 +4,6 @@
 import json
 from time import sleep
 from urllib import request
-from frappe.integrations.utils import make_post_request
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -600,18 +599,56 @@ def call_send_whatsapp_message(project_name: str, aws_url=None):
 
     The URL is read here from Whatsapp Config; an aws_url sent by the browser is ignored, so a
     user cannot make the server post to another address (CHATBOT-1471).
+
+    The AWS route sends a WhatsApp message to the number in the body, so it accepts only requests
+    signed like a Frappe webhook (CHATBOT-1484). The secret is the one of a signed Webhook on the
+    chat-bot host; no Webhook points there today, so the one on the Queue Settings host is used,
+    which is the same AWS secret per stage. Without either, nothing is sent.
     """
+    import requests
+
+    from frappe.integrations.tvs_aws import (
+        REQUEST_TIMEOUT_SECONDS,
+        SIGNATURE_HEADER,
+        get_aws_url,
+        get_signing_secret,
+        sign_body,
+    )
+
     frappe.has_permission("Project", "write", project_name, throw=True)
     project = frappe.get_doc('Project', project_name)
     chatbot_url = (frappe.db.get_single_value("Whatsapp Config", "aws_url") or "").rstrip("/")
     if not chatbot_url:
         frappe.throw(_("Whatsapp Config has no AWS URL."))
 
-    return make_post_request(
-        f"{chatbot_url}/send-after-remote-diagnose-message",
-        headers={"Content-Type":"application/json"},
-        data=json.dumps({
-            "phone_number": project.custom_customers_phone_number,
-            "project_name": project_name
-        })
-    )
+    try:
+        secret = get_signing_secret(chatbot_url)
+    except frappe.ValidationError:
+        frappe.clear_messages()
+        secret = get_signing_secret(get_aws_url())
+
+    url = f"{chatbot_url}/send-after-remote-diagnose-message"
+    body = json.dumps({
+        "phone_number": project.custom_customers_phone_number,
+        "project_name": project_name
+    }).encode("utf8")
+    try:
+        response = requests.post(
+            url,
+            data=body,
+            headers={"Content-Type": "application/json", SIGNATURE_HEADER: sign_body(secret, body)},
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+    except requests.RequestException:
+        frappe.log_error(title="After remote diagnose message failed", message=frappe.get_traceback())
+        frappe.throw(_("The WhatsApp service could not be reached. Please try again."))
+    if not response.ok:
+        frappe.log_error(
+            title="After remote diagnose message failed",
+            message=f"{url} HTTP {response.status_code} {response.text[:500]}",
+        )
+        frappe.throw(_("The WhatsApp message could not be sent (HTTP {0}).").format(response.status_code))
+    try:
+        return response.json() if response.content else None
+    except ValueError:
+        return response.text
